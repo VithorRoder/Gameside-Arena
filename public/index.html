@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gameside Arena</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- ================= LOBBY ================= -->
+  <section id="screen-lobby" class="screen active">
+    <header class="top">
+      <h1>GAMESIDE ARENA</h1>
+      <span id="net-status" class="net-status">Conectando ao servidor...</span>
+      <div class="row">
+        <label>Seu nome <input id="name-input" maxlength="16" placeholder="Jogador"></label>
+        <button id="name-save">Salvar</button>
+      </div>
+    </header>
+
+    <div class="panel create">
+      <h2>Criar sala</h2>
+      <div class="row">
+        <input id="room-name" maxlength="24" placeholder="Nome da sala">
+        <label>Jogadores
+          <select id="room-max">
+            <option>2</option><option>3</option><option>4</option><option>5</option><option selected>6</option>
+          </select>
+        </label>
+        <button id="room-create" class="primary">Criar sala</button>
+      </div>
+    </div>
+
+    <div class="cols">
+      <div class="panel">
+        <h2>Salas abertas <small>(aguardando jogadores)</small></h2>
+        <ul id="rooms-open" class="room-list"></ul>
+      </div>
+      <div class="panel">
+        <h2>Salas fechadas <small>(em jogo)</small></h2>
+        <ul id="rooms-closed" class="room-list"></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SALA ================= -->
+  <section id="screen-room" class="screen">
+    <header class="top">
+      <h1 id="room-title">Sala</h1>
+      <div class="row">
+        <button id="room-leave">Sair da sala</button>
+      </div>
+    </header>
+
+    <div class="room-layout">
+      <div class="panel players">
+        <h2>Jogadores <small id="room-count"></small></h2>
+        <ul id="room-players"></ul>
+        <div class="actions">
+          <button id="btn-ready" class="primary">Estou pronto</button>
+          <button id="btn-start" class="start">Iniciar partida</button>
+          <p id="room-hint" class="hint"></p>
+        </div>
+      </div>
+
+      <div class="choices">
+        <div class="panel">
+          <h2>1. Escolha seu personagem</h2>
+          <div id="char-grid" class="char-grid"></div>
+        </div>
+        <div class="panel">
+          <h2>2. Monte sua build <small>(1 poder leve + 1 poder forte)</small></h2>
+          <div class="build-cols">
+            <div>
+              <h3>Poder leve <kbd>Q</kbd> <small>baixo dano, recarga rapida</small></h3>
+              <div id="light-list" class="power-list"></div>
+            </div>
+            <div>
+              <h3>Poder forte <kbd>E</kbd> <small>alto dano, recarga longa</small></h3>
+              <div id="heavy-list" class="power-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= JOGO ================= -->
+  <section id="screen-game" class="screen">
+    <canvas id="game-canvas" width="960" height="540"></canvas>
+    <div id="end-overlay" class="overlay hidden">
+      <div class="panel">
+        <h2 id="end-title">Fim de partida</h2>
+        <table id="end-table"></table>
+        <p class="hint">Voltando para a sala...</p>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="config.js"></script>
+  <script src="socket.io/socket.io.js"></script>
+  <script src="shared/config.js"></script>
+  <script src="shared/characters.js"></script>
+  <script src="shared/powers.js"></script>
+  <script src="shared/combat.js"></script>
+  <script src="js/sprites.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

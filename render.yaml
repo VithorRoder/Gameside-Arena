@@ -1,0 +1,14 @@
+# Blueprint do Render: servidor do jogo (Node + Socket.IO).
+# No Render: New > Blueprint > escolha este repositorio.
+services:
+  - type: web
+    name: gameside
+    runtime: node
+    plan: free # o plano gratis "dorme" apos ~15 min sem uso; o primeiro acesso leva ~1 min
+    region: virginia # regiao mais proxima do Brasil entre as opcoes do Render
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: ALLOWED_ORIGINS
+        sync: false # preencha no painel: ex https://seuprojeto.vercel.app (vazio = qualquer site)
