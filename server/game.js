@@ -3,12 +3,20 @@ const C = require('../shared/config');
 const { CHARACTERS_BY_ID } = require('../shared/characters');
 const { POWERS_BY_ID } = require('../shared/powers');
 const Combat = require('../shared/combat');
+const Physics = require('../shared/physics');
 const { castPower } = require('./powers');
 const geo = require('./geometry');
 
 const R = C.PLAYER_RADIUS;
 const KNOCKBACK_DECAY = 8; // quanto maior, mais rapido o empurrao para
 const DOT_INTERVAL = 0.5; // veneno aplica dano a cada 0,5s
+
+// Comandos de movimento: o cliente manda 1 por MOVE_STEP. O servidor so aplica um
+// comando se o jogador tiver "credito" de tempo real suficiente (evita speed hack
+// mandando comandos a mais). O credito acumula no maximo MAX_MOVE_CREDIT, o que
+// permite recuperar comandos que chegaram atrasados juntos por oscilacao da rede.
+const MAX_MOVE_CREDIT = 0.25;
+const MAX_INPUT_QUEUE = 10; // se a fila passar disso, os comandos mais velhos sao descartados
 
 class Game {
   constructor(room, io, onEnd) {
@@ -51,7 +59,10 @@ class Game {
       kills: 0,
       deaths: 0,
       damageDealt: 0,
-      input: { u: false, d: false, l: false, r: false, atk: false, ax: sp.x, ay: sp.y },
+      input: { atk: false, ax: sp.x, ay: sp.y },
+      moveQueue: [], // comandos de movimento ainda nao aplicados
+      moveCredit: 0,
+      lastSeq: 0, // ultimo comando aplicado (o cliente usa para reconciliar a previsao)
       cd: { melee: 0, light: 0, heavy: 0 },
       shield: 0,
       shieldT: 0,
@@ -132,15 +143,44 @@ class Game {
   handleInput(id, inp) {
     const p = this.players.get(id);
     if (!p || !inp) return;
-    p.input.u = !!inp.u;
-    p.input.d = !!inp.d;
-    p.input.l = !!inp.l;
-    p.input.r = !!inp.r;
+    // ataque e mira: vale sempre o ultimo recebido
     p.input.atk = !!inp.atk;
     if (Number.isFinite(inp.ax) && Number.isFinite(inp.ay)) {
       p.input.ax = inp.ax;
       p.input.ay = inp.ay;
     }
+    // movimento: cada mensagem e um comando de MOVE_STEP segundos
+    p.moveQueue.push({ s: Number.isFinite(inp.s) ? inp.s : null, u: !!inp.u, d: !!inp.d, l: !!inp.l, r: !!inp.r });
+    if (p.moveQueue.length > MAX_INPUT_QUEUE) {
+      const dropped = p.moveQueue.splice(0, p.moveQueue.length - MAX_INPUT_QUEUE);
+      const last = dropped[dropped.length - 1];
+      if (last.s != null) p.lastSeq = last.s;
+    }
+  }
+
+  // Aplica os comandos de movimento da fila que couberem no credito de tempo.
+  // Comandos sao consumidos (e confirmados) mesmo quando o jogador nao pode andar
+  // (atordoado, preso, em investida, morto), senao o cliente ficaria esperando.
+  processMoves(p, dt) {
+    p.moveCredit = Math.min(MAX_MOVE_CREDIT, p.moveCredit + dt);
+    const step = Physics.MOVE_STEP;
+    while (p.moveQueue.length && p.moveCredit >= step - 1e-6) {
+      const cmd = p.moveQueue.shift();
+      p.moveCredit -= step;
+      if (cmd.s != null) p.lastSeq = cmd.s;
+      const speed = p.alive ? Physics.moveSpeed(p.char, this.moveState(p)) : 0;
+      if (speed > 0) Physics.applyMove(p, cmd, speed, step);
+    }
+  }
+
+  moveState(p) {
+    return {
+      stunned: p.stunT > 0,
+      rooted: p.rootT > 0,
+      dashing: !!p.dash,
+      slowMult: p.slowT > 0 ? p.slowMult : 1,
+      channelMult: p.channel ? p.channel.power.moveMult : 1,
+    };
   }
 
   handleAction(id, act) {
@@ -175,6 +215,7 @@ class Game {
 
   updatePlayer(p, dt) {
     if (!p.alive) {
+      this.processMoves(p, dt); // so confirma os comandos
       p.respawnT -= dt;
       if (p.respawnT <= 0) this.respawn(p);
       return;
@@ -238,17 +279,8 @@ class Game {
       }
       ds.t -= dt;
       if (ds.t <= 0) p.dash = null;
-    } else if (p.stunT <= 0 && p.rootT <= 0) {
-      let mx = (p.input.r ? 1 : 0) - (p.input.l ? 1 : 0);
-      let my = (p.input.d ? 1 : 0) - (p.input.u ? 1 : 0);
-      if (mx || my) {
-        const len = Math.hypot(mx, my);
-        let speed = p.char.speed * p.slowMult;
-        if (p.channel) speed *= p.channel.power.moveMult;
-        p.x += (mx / len) * speed * dt;
-        p.y += (my / len) * speed * dt;
-      }
     }
+    this.processMoves(p, dt);
     if (p.kvx || p.kvy) {
       p.x += p.kvx * dt;
       p.y += p.kvy * dt;
@@ -502,8 +534,9 @@ class Game {
       t: Math.max(0, Math.ceil(this.timeLeft)),
       p: [...this.players.values()].map((p) => ({
         id: p.id,
-        x: Math.round(p.x),
-        y: Math.round(p.y),
+        x: r1(p.x),
+        y: r1(p.y),
+        sq: p.lastSeq,
         a: r1(p.aim),
         hp: r1(p.hp),
         mhp: p.maxHp,
@@ -514,6 +547,8 @@ class Game {
         st: p.stunT > 0 ? 1 : 0,
         ro: p.rootT > 0 ? 1 : 0,
         sl: p.slowT > 0 ? 1 : 0,
+        sm: p.slowT > 0 ? p.slowMult : 1,
+        da: p.dash ? 1 : 0,
         po: p.dots.length > 0 ? 1 : 0,
         ch: p.channel ? 1 : 0,
         cd: [r1(p.cd.melee), r1(p.cd.light), r1(p.cd.heavy)],

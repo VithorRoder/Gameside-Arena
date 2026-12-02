@@ -5,6 +5,7 @@
   const { CHARACTERS_BY_ID } = window.GameCharacters;
   const { POWERS_BY_ID } = window.GamePowers;
   const Combat = window.GameCombat;
+  const Physics = window.GamePhysics;
 
   const canvas = document.getElementById('game-canvas');
   const g = canvas.getContext('2d');
@@ -62,7 +63,6 @@
     onMouseMove(e);
     if (e.button === 0) {
       mouse.down = true;
-      sendInput();
     } else if (e.button === 2) {
       action('heavy'); // botao direito tambem solta o poder forte
     }
@@ -70,7 +70,6 @@
   function onMouseUp(e) {
     if (e.button === 0) {
       mouse.down = false;
-      sendInput();
     }
   }
 
@@ -78,16 +77,130 @@
     return { ax: Math.round(mouse.x + cam.x), ay: Math.round(mouse.y + cam.y) };
   }
 
-  function sendInput() {
+  // ---------- rede (com atraso simulado opcional para testes: ?lag=150) ----------
+
+  const params = new URLSearchParams(location.search);
+  const FAKE_LAG = Math.max(0, Number(params.get('lag')) || 0); // ms de ida e volta
+  const PREDICT = params.get('pred') !== '0'; // ?pred=0 desliga a previsao (para comparar)
+  let ping = 0;
+  let pingTimer = 0;
+
+  function send(ev, data, ack) {
+    const go = () => socket && socket.emit(ev, data, ack);
+    if (FAKE_LAG) setTimeout(go, FAKE_LAG / 2);
+    else go();
+  }
+
+  function measurePing() {
+    const t0 = performance.now();
+    send('latency', {}, () => {
+      const finish = () => (ping = Math.round(performance.now() - t0));
+      if (FAKE_LAG) setTimeout(finish, FAKE_LAG / 2);
+      else finish();
+    });
+  }
+
+  // ---------- previsao de movimento ----------
+  //
+  // O cliente aplica o proprio movimento na hora (mesma funcao do servidor, shared/physics.js)
+  // e guarda os comandos ainda nao confirmados. A cada snapshot, parte da posicao oficial do
+  // servidor e reaplica os comandos pendentes. Diferencas viram um "offset" que some aos poucos,
+  // entao correcoes pequenas nao dao tranco. Dano, vida e acertos continuam so no servidor.
+
+  const STEP = Physics.MOVE_STEP;
+  const SNAP_DISTANCE = 120; // acima disso (respawn, teleporte) a correcao e instantanea
+  const pred = {
+    active: false,
+    seq: 0,
+    pending: [],
+    prev: { x: 0, y: 0 },
+    cur: { x: 0, y: 0 },
+    off: { x: 0, y: 0 },
+    stepAt: 0,
+    state: {},
+  };
+
+  function resetPrediction() {
+    pred.active = false;
+    pred.pending = [];
+    pred.off.x = pred.off.y = 0;
+  }
+
+  function predictStep(pos, cmd) {
+    const speed = Physics.moveSpeed(info[myId].char, pred.state);
+    if (speed > 0) Physics.applyMove(pos, cmd, speed, STEP);
+  }
+
+  function inputStep() {
     if (!running || !socket) return;
     const a = aimWorld();
-    socket.emit('input', { u: keys.u, d: keys.d, l: keys.l, r: keys.r, atk: mouse.down, ax: a.ax, ay: a.ay });
+    const move = !ended;
+    const cmd = { s: ++pred.seq, u: move && keys.u, d: move && keys.d, l: move && keys.l, r: move && keys.r };
+    if (PREDICT && pred.active) {
+      pred.prev.x = pred.cur.x;
+      pred.prev.y = pred.cur.y;
+      predictStep(pred.cur, cmd);
+      pred.stepAt = performance.now();
+      pred.pending.push(cmd);
+      if (pred.pending.length > 90) pred.pending.shift();
+    }
+    send('input', { s: cmd.s, u: cmd.u, d: cmd.d, l: cmd.l, r: cmd.r, atk: mouse.down && !ended, ax: a.ax, ay: a.ay });
+  }
+
+  // chamado a cada snapshot do servidor
+  function reconcile(me) {
+    const heavy = info[myId].heavyP;
+    pred.state = {
+      stunned: !!me.st,
+      rooted: !!me.ro,
+      dashing: !!me.da,
+      slowMult: me.sm || 1,
+      channelMult: me.ch ? heavy.moveMult || 1 : 1,
+    };
+    pred.pending = pred.pending.filter((c) => c.s > me.sq);
+    if (!me.al || !PREDICT) {
+      resetPrediction();
+      pred.cur.x = pred.prev.x = me.x;
+      pred.cur.y = pred.prev.y = me.y;
+      return;
+    }
+    const pos = { x: me.x, y: me.y };
+    for (const c of pred.pending) predictStep(pos, c);
+    if (!pred.active) {
+      pred.active = true;
+      pred.cur = pos;
+      pred.prev = { x: pos.x, y: pos.y };
+      pred.off.x = pred.off.y = 0;
+      return;
+    }
+    const dx = pos.x - pred.cur.x;
+    const dy = pos.y - pred.cur.y;
+    if (Math.hypot(dx, dy) > SNAP_DISTANCE) {
+      pred.off.x = pred.off.y = 0;
+      pred.prev = { x: pos.x, y: pos.y };
+    } else {
+      // mantem o que esta na tela e deixa o offset levar ate a posicao certa aos poucos
+      pred.off.x -= dx;
+      pred.off.y -= dy;
+      pred.prev.x += dx;
+      pred.prev.y += dy;
+    }
+    pred.cur = pos;
+  }
+
+  // posicao do proprio jogador para desenhar (interpolada entre passos + correcao suave)
+  function myDrawPos(now) {
+    const t = Math.min(1, (now - pred.stepAt) / (STEP * 1000));
+    return {
+      x: pred.prev.x + (pred.cur.x - pred.prev.x) * t + pred.off.x,
+      y: pred.prev.y + (pred.cur.y - pred.prev.y) * t + pred.off.y,
+    };
   }
 
   function action(type) {
     if (!running || !socket || ended) return;
     const a = aimWorld();
-    socket.emit('action', { type, ax: a.ax, ay: a.ay });
+    send('action', { type, ax: a.ax, ay: a.ay });
   }
 
   // ---------- ciclo ----------
@@ -106,6 +219,9 @@
     }
     snap = null;
     smooth = {};
+    resetPrediction();
+    pred.seq = 0;
+    ping = 0;
     fx = [];
     feed = [];
     ended = false;
@@ -120,7 +236,9 @@
     window.addEventListener('mouseup', onMouseUp);
     canvas.oncontextmenu = (e) => e.preventDefault();
 
-    inputTimer = setInterval(sendInput, 1000 / 30);
+    inputTimer = setInterval(inputStep, STEP * 1000);
+    pingTimer = setInterval(measurePing, 2000);
+    measurePing();
     lastFrame = performance.now();
     rafId = requestAnimationFrame(frame);
   }
@@ -129,6 +247,7 @@
     if (!running) return;
     running = false;
     clearInterval(inputTimer);
+    clearInterval(pingTimer);
     cancelAnimationFrame(rafId);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
@@ -142,8 +261,22 @@
 
   function onState(s) {
     if (!running) return;
+    if (FAKE_LAG) setTimeout(() => applyState(s), FAKE_LAG / 2);
+    else applyState(s);
+  }
+
+  function applyState(s) {
+    if (!running) return;
     snap = s;
+    const me = s.p.find((p) => p.id === myId);
+    if (me && info[myId]) reconcile(me);
     for (const f of s.fx) addFx(f);
+  }
+
+  // posicao para desenhar: previsao para si mesmo, suavizacao para os outros
+  function drawPos(p) {
+    if (p.id === myId && pred.active) return myDrawPos(performance.now());
+    return smooth[p.id] || p;
   }
 
   function onEnd(data) {
@@ -208,12 +341,18 @@
         }
       }
     }
+    // a correcao da previsao some em ~0,15s
+    const decay = Math.exp(-dt * 15);
+    pred.off.x *= decay;
+    pred.off.y *= decay;
+
     for (const f of fx) f.t += dt;
     fx = fx.filter((f) => f.t < f.ttl);
     for (const f of feed) f.t -= dt;
     feed = feed.filter((f) => f.t > 0);
 
-    const meS = smooth[myId];
+    const meSnap = snap && snap.p.find((p) => p.id === myId);
+    const meS = meSnap ? drawPos(meSnap) : null;
     if (meS) {
       cam.x = clamp(meS.x - W / 2, 0, meta.map.width - W);
       cam.y = clamp(meS.y - H / 2, 0, meta.map.height - H);
@@ -319,10 +458,12 @@
     for (const p of list) {
       const inf = info[p.id];
       if (!inf || !p.al) continue;
-      const s = smooth[p.id] || p;
+      const s = drawPos(p);
       const x = Math.round(s.x);
       const y = Math.round(s.y);
-      const flip = Math.cos(p.a) < 0;
+      // a propria mira e calculada na hora (nao espera o servidor)
+      const aim = p.id === myId ? Math.atan2(mouse.y + cam.y - s.y, mouse.x + cam.x - s.x) : p.a;
+      const flip = Math.cos(aim) < 0;
       const spr = Sprites.get(inf.char, SPRITE_SCALE, flip);
 
       // sombra
@@ -336,10 +477,10 @@
         g.lineWidth = 1;
         g.beginPath();
         const half = (CFG.MELEE_ARC_DEG / 2) * (Math.PI / 180);
-        g.arc(x, y, reach, p.a - half, p.a + half);
+        g.arc(x, y, reach, aim - half, aim + half);
         g.stroke();
         g.fillStyle = '#f5a623';
-        g.fillRect(Math.round(x + Math.cos(p.a) * (R + 10)) - 2, Math.round(y + Math.sin(p.a) * (R + 10)) - 2, 4, 4);
+        g.fillRect(Math.round(x + Math.cos(aim) * (R + 10)) - 2, Math.round(y + Math.sin(aim) * (R + 10)) - 2, 4, 4);
       }
 
       // invulnerabilidade = piscando
@@ -447,6 +588,8 @@
     g.font = '11px Consolas, monospace';
     g.fillStyle = '#9a9ab0';
     g.fillText('primeiro a ' + CFG.MATCH.killLimit + ' abates', W / 2, 38);
+    g.fillStyle = ping > 150 ? '#ff5e5e' : ping > 80 ? '#ffd23f' : '#4cd964';
+    g.fillText('ping ' + ping + ' ms' + (FAKE_LAG ? ' (simulado)' : '') + (PREDICT ? '' : ' - sem previsao'), W / 2, 52);
 
     // placar
     const board = snap.p.slice().sort((a, b) => b.k - a.k || a.d - b.d);
@@ -537,5 +680,11 @@
     }
   }
 
-  window.GameClient = { start, stop, onState, onEnd };
+  // debug: GameClient.debug() no console mostra previsao x servidor
+  function debug() {
+    const me = snap && snap.p.find((p) => p.id === myId);
+    return { ping, pending: pred.pending.length, predicted: myDrawPos(performance.now()), server: me && { x: me.x, y: me.y, seq: me.sq }, seq: pred.seq };
+  }
+
+  window.GameClient = { start, stop, onState, onEnd, debug };
 })();

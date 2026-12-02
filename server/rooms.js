@@ -172,6 +172,11 @@ class RoomManager {
       return { ok: true };
     });
 
+    // medicao de ping (o cliente mede o tempo ate a resposta)
+    socket.on('latency', (d, ack) => {
+      if (typeof ack === 'function') ack();
+    });
+
     socket.on('input', (d) => {
       const room = this.rooms.get(client.roomId);
       if (room && room.game) room.game.handleInput(socket.id, d);

@@ -8,7 +8,7 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "balance": "node tools/balance.js",
-    "test": "node tools/smoke-test.js",
+    "test": "node tools/prediction-test.js && node tools/smoke-test.js",
     "build:web": "node tools/build-web.js"
   },
   "dependencies": {

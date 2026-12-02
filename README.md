@@ -86,10 +86,20 @@ Sem essa variavel, qualquer site pode conectar.
 | Servidor | `ALLOWED_ORIGINS` | sites que podem conectar, separados por virgula |
 | Vercel / build | `GAME_SERVER_URL` | endereco do servidor que a pagina usa |
 
-### Latencia
+### Latencia e previsao de movimento
 
-Hoje o movimento so aparece depois que o servidor confirma. Jogadores longe do servidor
-(ping acima de ~150 ms) sentem atraso. Escolha a regiao mais perto da maioria dos jogadores.
+O proprio movimento (WASD) e previsto no cliente: o personagem anda na hora e o servidor
+confirma depois. Dano, vida, acertos e efeitos continuam decididos so pelo servidor.
+
+- O cliente manda 1 comando a cada 1/30 s com numero de sequencia; o servidor aplica cada um
+  com o mesmo passo (`shared/physics.js`) e devolve o ultimo que aplicou.
+- A cada snapshot, o cliente parte da posicao oficial e reaplica os comandos ainda nao
+  confirmados. Diferencas (ex.: levou lentidao/atordoamento) sao corrigidas suavemente.
+- O servidor so aceita comandos dentro do tempo real (anti speed hack).
+
+Para testar: `http://localhost:3000/?lag=150` simula 150 ms de ping, e `?pred=0` desliga a
+previsao para comparar. O ping aparece no topo da tela durante a partida.
+`GameClient.debug()` no console mostra a posicao prevista x a do servidor.
 
 ## Onde ficam os numeros
 
