@@ -121,7 +121,14 @@ canvas.sprite { image-rendering: pixelated; }
 
 .net-status { font-size: 12px; padding: 3px 8px; border-radius: 3px; background: #4d3a1f; color: var(--accent); }
 .net-status.ok { background: #1f4d2a; color: var(--good); }
-body.offline #room-create, body.offline .room-list button { pointer-events: none; opacity: .45; }
+body.offline #room-create, body.offline #pve-create, body.offline .room-list button { pointer-events: none; opacity: .45; }
+
+/* ----- contra bots ----- */
+.badge.pve { background: #3b2a5a; color: #c9a7ff; }
+.panel.pve { border-color: #5a3f8a; }
+.pve-settings { border: 1px solid #5a3f8a; border-radius: 4px; padding: 8px; margin-bottom: 12px; }
+.pve-settings .hint { margin-top: 6px; }
+.players li.bots { color: #ff8a8a; background: #2e1f2a; border: 1px dashed #6b3a4a; font-size: 12px; }
 
 .toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);

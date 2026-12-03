@@ -73,6 +73,22 @@
     }
   }
 
+  // ---------- equipes (modo contra bots) ----------
+
+  const ALLY_COLOR = '#7ee0a0';
+  const ENEMY_COLOR = '#ff8a8a';
+  const isPve = () => !!meta && meta.mode === 'pve';
+  // id e aliado do jogador local? (no PvP ninguem e aliado)
+  function isAlly(id) {
+    if (!isPve() || !info[id] || !info[myId]) return false;
+    return info[id].team === info[myId].team;
+  }
+  function nameColor(id) {
+    if (id === myId) return '#f5a623';
+    if (!isPve()) return '#e6e6ef';
+    return isAlly(id) ? ALLY_COLOR : ENEMY_COLOR;
+  }
+
   function aimWorld() {
     return { ax: Math.round(mouse.x + cam.x), ay: Math.round(mouse.y + cam.y) };
   }
@@ -284,12 +300,20 @@
     mouse.down = false;
     const reasons = { kills: 'Limite de abates atingido', time: 'Tempo esgotado', abandon: 'Jogadores sairam' };
     const winner = data.scores[0];
-    document.getElementById('end-title').textContent =
-      (winner ? winner.name + ' venceu! ' : 'Fim de partida ') + '(' + (reasons[data.reason] || data.reason) + ')';
+    let title = (winner ? winner.name + ' venceu! ' : 'Fim de partida ');
+    if (data.mode === 'pve') {
+      const tk = data.teamKills || { players: 0, bots: 0 };
+      title =
+        (data.winnerTeam === 'players' ? 'Os jogadores venceram! ' : data.winnerTeam === 'bots' ? 'Os bots venceram! ' : 'Empate! ') +
+        tk.players + ' x ' + tk.bots + ' ';
+    }
+    document.getElementById('end-title').textContent = title + '(' + (reasons[data.reason] || data.reason) + ')';
     const rows = data.scores
       .map((s, i) => {
         const ch = CHARACTERS_BY_ID[s.charId];
-        return `<tr class="${i === 0 ? 'winner' : ''}"><td>${i + 1}</td><td>${escapeHtml(s.name)}</td><td>${ch ? ch.name : ''}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.damage}</td></tr>`;
+        const win = data.mode === 'pve' ? s.team === data.winnerTeam : i === 0;
+        const style = data.mode === 'pve' && !win ? ` style="color:${s.bot ? ENEMY_COLOR : ALLY_COLOR}"` : '';
+        return `<tr class="${win ? 'winner' : ''}"${style}><td>${i + 1}</td><td>${escapeHtml(s.name)}</td><td>${ch ? ch.name : ''}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${s.damage}</td></tr>`;
       })
       .join('');
     document.getElementById('end-table').innerHTML =
@@ -426,7 +450,7 @@
         g.arc(z.x, z.y, z.r, 0, Math.PI * 2);
         g.stroke();
       } else if (z.k === 'mine') {
-        const mine = z.o === myId;
+        const mine = z.o === myId || isAlly(z.o);
         g.globalAlpha = mine ? 0.9 : 0.25; // minas inimigas sao quase invisiveis
         g.fillStyle = z.f ? z.c : '#777';
         g.fillRect(z.x - 6, z.y - 6, 12, 12);
@@ -466,8 +490,8 @@
       const flip = Math.cos(aim) < 0;
       const spr = Sprites.get(inf.char, SPRITE_SCALE, flip);
 
-      // sombra
-      g.fillStyle = 'rgba(0,0,0,0.35)';
+      // sombra (no modo contra bots, colorida pela equipe)
+      g.fillStyle = isPve() && p.id !== myId ? (isAlly(p.id) ? 'rgba(126,224,160,0.45)' : 'rgba(255,94,94,0.45)') : 'rgba(0,0,0,0.35)';
       g.fillRect(x - 12, y + spr.height / 2 - 4, 24, 5);
 
       // indicador de mira (so do proprio jogador, e alcance do golpe)
@@ -510,7 +534,7 @@
       const top = y - spr.height / 2 - 14;
       g.font = '11px Consolas, monospace';
       g.textAlign = 'center';
-      g.fillStyle = p.id === myId ? '#f5a623' : '#e6e6ef';
+      g.fillStyle = nameColor(p.id);
       g.fillText(inf.name, x, top - 4);
       const bw = 36;
       g.fillStyle = '#000';
@@ -587,12 +611,26 @@
     g.fillText(mm + ':' + ss, W / 2, 24);
     g.font = '11px Consolas, monospace';
     g.fillStyle = '#9a9ab0';
-    g.fillText('primeiro a ' + CFG.MATCH.killLimit + ' abates', W / 2, 38);
+    if (isPve() && snap.ts) {
+      g.fillText('primeira equipe a ' + meta.teamKillLimit + ' abates', W / 2, 38);
+      g.font = 'bold 14px Consolas, monospace';
+      g.textAlign = 'right';
+      g.fillStyle = ALLY_COLOR;
+      g.fillText('JOGADORES ' + snap.ts[0], W / 2 - 50, 22);
+      g.textAlign = 'left';
+      g.fillStyle = ENEMY_COLOR;
+      g.fillText(snap.ts[1] + ' BOTS', W / 2 + 50, 22);
+      g.textAlign = 'center';
+      g.font = '11px Consolas, monospace';
+    } else {
+      g.fillText('primeiro a ' + CFG.MATCH.killLimit + ' abates', W / 2, 38);
+    }
     g.fillStyle = ping > 150 ? '#ff5e5e' : ping > 80 ? '#ffd23f' : '#4cd964';
     g.fillText('ping ' + ping + ' ms' + (FAKE_LAG ? ' (simulado)' : '') + (PREDICT ? '' : ' - sem previsao'), W / 2, 52);
 
     // placar
-    const board = snap.p.slice().sort((a, b) => b.k - a.k || a.d - b.d);
+    const teamRank = (p) => (isPve() && info[p.id] && info[p.id].team === 'bots' ? 1 : 0);
+    const board = snap.p.slice().sort((a, b) => teamRank(a) - teamRank(b) || b.k - a.k || a.d - b.d);
     g.textAlign = 'left';
     g.fillStyle = 'rgba(0,0,0,0.5)';
     g.fillRect(W - 190, 8, 182, 18 + board.length * 16);
@@ -602,7 +640,7 @@
     g.fillText('A / M', W - 52, 21);
     board.forEach((p, i) => {
       const pi = info[p.id];
-      g.fillStyle = p.id === myId ? '#f5a623' : '#e6e6ef';
+      g.fillStyle = nameColor(p.id);
       g.fillText((pi ? pi.name : '?').slice(0, 14), W - 182, 37 + i * 16);
       g.fillText(p.k + ' / ' + p.d, W - 52, 37 + i * 16);
     });
