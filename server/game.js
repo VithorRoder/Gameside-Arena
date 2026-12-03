@@ -1,4 +1,6 @@
-// Simulacao autoritativa de uma partida (todos contra todos).
+// Simulacao autoritativa de uma partida.
+// Modo 'pvp': todos contra todos. Modo 'pve': equipe de jogadores contra equipe de bots
+// (server/bots.js); aliados nao causam dano entre si.
 const C = require('../shared/config');
 const { CHARACTERS_BY_ID } = require('../shared/characters');
 const { POWERS_BY_ID } = require('../shared/powers');
@@ -6,6 +8,7 @@ const Combat = require('../shared/combat');
 const Physics = require('../shared/physics');
 const { castPower } = require('./powers');
 const geo = require('./geometry');
+const Bots = require('./bots');
 
 const R = C.PLAYER_RADIUS;
 const KNOCKBACK_DECAY = 8; // quanto maior, mais rapido o empurrao para
@@ -32,19 +35,43 @@ class Game {
     this.time = 0;
     this.timeLeft = C.MATCH.timeLimit;
     this.over = false;
+    this.mode = room.mode === 'pve' ? 'pve' : 'pvp';
 
-    let i = 0;
-    for (const rp of room.players.values()) {
-      const sp = C.MAP.spawns[i++ % C.MAP.spawns.length];
-      this.players.set(rp.id, this.makePlayer(rp, sp));
+    if (this.mode === 'pvp') {
+      let i = 0;
+      for (const rp of room.players.values()) {
+        const sp = C.MAP.spawns[i++ % C.MAP.spawns.length];
+        this.players.set(rp.id, this.makePlayer(rp, sp, null));
+      }
+    } else {
+      // jogadores nascem na esquerda, bots na direita
+      const humans = [...room.players.values()];
+      const used = new Set(humans.map((h) => h.charId));
+      const bots = Bots.makeBots(room.bots, used);
+      this.teamKills = { players: 0, bots: 0 };
+      this.teamKillLimit = C.PVE.teamKillBase + C.PVE.teamKillPerMember * (Math.max(humans.length, bots.length) - 1);
+      humans.forEach((rp, i) => this.players.set(rp.id, this.makePlayer(rp, this.teamSpawn(120, i, humans.length), 'players')));
+      bots.forEach((bp, i) => {
+        const p = this.makePlayer(bp, this.teamSpawn(C.MAP.width - 120, i, bots.length), 'bots');
+        p.bot = Bots.createBrain(p, room.difficulty);
+        this.players.set(p.id, p);
+      });
     }
   }
 
-  makePlayer(rp, sp) {
+  teamSpawn(x, i, n) {
+    const top = 120;
+    const bottom = C.MAP.height - 120;
+    return { x, y: n <= 1 ? C.MAP.height / 2 : top + ((bottom - top) * i) / (n - 1) };
+  }
+
+  makePlayer(rp, sp, team) {
     const char = CHARACTERS_BY_ID[rp.charId];
     return {
       id: rp.id,
       name: rp.name,
+      team, // null no PvP (todos contra todos) | 'players' | 'bots'
+      bot: null, // cerebro do bot (so no PvE)
       char,
       light: POWERS_BY_ID[rp.light],
       heavy: POWERS_BY_ID[rp.heavy],
@@ -94,9 +121,13 @@ class Game {
   meta() {
     return {
       map: C.MAP,
+      mode: this.mode,
+      teamKillLimit: this.teamKillLimit || null,
       players: [...this.players.values()].map((p) => ({
         id: p.id,
         name: p.name,
+        team: p.team,
+        bot: !!p.bot,
         charId: p.char.id,
         light: p.light.id,
         heavy: p.heavy.id,
@@ -119,13 +150,22 @@ class Game {
       .map((p) => ({
         id: p.id,
         name: p.name,
+        team: p.team,
+        bot: !!p.bot,
         charId: p.char.id,
         kills: p.kills,
         deaths: p.deaths,
         damage: Math.round(p.damageDealt),
       }))
       .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.damage - a.damage);
-    this.io.to(this.channel).emit('gameEnd', { reason, scores, winnerId: scores[0] && scores[0].id });
+    const end = { reason, scores, winnerId: scores[0] && scores[0].id, mode: this.mode };
+    if (this.mode === 'pve') {
+      const tk = this.teamKills;
+      end.teamKills = tk;
+      end.winnerTeam = tk.players > tk.bots ? 'players' : tk.bots > tk.players ? 'bots' : null;
+      if (reason === 'abandon') end.winnerTeam = 'bots';
+    }
+    this.io.to(this.channel).emit('gameEnd', end);
     this.endTimeout = setTimeout(() => {
       this.stop();
       this.onEnd();
@@ -135,14 +175,16 @@ class Game {
   removePlayer(id) {
     this.players.delete(id);
     this.zones = this.zones.filter((z) => z.owner !== id);
-    if (this.players.size < C.MIN_PLAYERS_TO_START) this.finish('abandon');
+    if (this.mode === 'pve') {
+      if (![...this.players.values()].some((p) => !p.bot)) this.finish('abandon');
+    } else if (this.players.size < C.MIN_PLAYERS_TO_START) this.finish('abandon');
   }
 
   // ---------- entrada ----------
 
   handleInput(id, inp) {
     const p = this.players.get(id);
-    if (!p || !inp) return;
+    if (!p || !inp || p.bot) return;
     // ataque e mira: vale sempre o ultimo recebido
     p.input.atk = !!inp.atk;
     if (Number.isFinite(inp.ax) && Number.isFinite(inp.ay)) {
@@ -215,7 +257,7 @@ class Game {
 
   updatePlayer(p, dt) {
     if (!p.alive) {
-      this.processMoves(p, dt); // so confirma os comandos
+      if (!p.bot) this.processMoves(p, dt); // so confirma os comandos
       p.respawnT -= dt;
       if (p.respawnT <= 0) this.respawn(p);
       return;
@@ -235,6 +277,9 @@ class Game {
       p.slowT -= dt;
       if (p.slowT <= 0) p.slowMult = 1;
     }
+
+    // IA dos bots (mira, golpe, poderes e direcao de movimento)
+    if (p.bot) Bots.update(this, p, dt);
 
     // veneno
     for (const d of p.dots) {
@@ -280,7 +325,8 @@ class Game {
       ds.t -= dt;
       if (ds.t <= 0) p.dash = null;
     }
-    this.processMoves(p, dt);
+    if (p.bot) Bots.move(this, p, dt);
+    else this.processMoves(p, dt);
     if (p.kvx || p.kvy) {
       p.x += p.kvx * dt;
       p.y += p.kvy * dt;
@@ -327,7 +373,7 @@ class Game {
       } else {
         const owner = this.players.get(pr.owner) || null;
         for (const e of this.players.values()) {
-          if (e.id === pr.owner || !e.alive || pr.hit.has(e.id)) continue;
+          if (!e.alive || pr.hit.has(e.id) || !this.hostile(pr.owner, pr.team, e)) continue;
           if (Math.hypot(e.x - pr.x, e.y - pr.y) > R + pr.r) continue;
           pr.hit.add(e.id);
           const pw = pr.power;
@@ -347,7 +393,7 @@ class Game {
       if (dead) {
         if (pr.power.explode) {
           const owner = this.players.get(pr.owner) || null;
-          this.areaDamage(owner, pr.x, pr.y, pr.power.explode.radius, pr.power.explode.dmg, null, pr.owner);
+          this.areaDamage(owner, pr.x, pr.y, pr.power.explode.radius, pr.power.explode.dmg, null, pr.owner, pr.team);
           this.fx.push({ k: 'boom', x: pr.x, y: pr.y, r: pr.power.explode.radius, c: pr.power.color });
         }
       } else {
@@ -365,7 +411,7 @@ class Game {
       if (z.type === 'meteor') {
         z.t -= dt;
         if (z.t <= 0) {
-          this.areaDamage(owner, z.x, z.y, z.r, z.power.dmg, z.power, z.owner);
+          this.areaDamage(owner, z.x, z.y, z.r, z.power.dmg, z.power, z.owner, z.team);
           this.fx.push({ k: 'boom', x: z.x, y: z.y, r: z.r, c: z.power.color });
           done = true;
         }
@@ -374,9 +420,9 @@ class Game {
         z.life -= dt;
         if (z.armT <= 0) {
           for (const e of this.players.values()) {
-            if (e.id === z.owner || !e.alive) continue;
+            if (!e.alive || !this.hostile(z.owner, z.team, e)) continue;
             if (Math.hypot(e.x - z.x, e.y - z.y) <= z.power.trigger + R) {
-              this.areaDamage(owner, z.x, z.y, z.r, z.power.dmg, z.power, z.owner);
+              this.areaDamage(owner, z.x, z.y, z.r, z.power.dmg, z.power, z.owner, z.team);
               this.fx.push({ k: 'boom', x: z.x, y: z.y, r: z.r, c: z.power.color });
               done = true;
               break;
@@ -392,17 +438,24 @@ class Game {
 
   // ---------- combate ----------
 
+  // e pode ser atingido por algo do dono ownerId / equipe ownerTeam? (team null = todos contra todos)
+  hostile(ownerId, ownerTeam, e) {
+    if (e.id === ownerId) return false;
+    return !ownerTeam || e.team !== ownerTeam;
+  }
+
   enemiesOf(p) {
     const out = [];
-    for (const e of this.players.values()) if (e.id !== p.id && e.alive) out.push(e);
+    for (const e of this.players.values()) if (e.alive && this.hostile(p.id, p.team, e)) out.push(e);
     return out;
   }
 
-  // Dano em area. ownerId permite excluir o dono mesmo que ele ja tenha saido da partida.
-  areaDamage(src, x, y, radius, dmg, power, ownerId) {
-    const exclude = src ? src.id : ownerId;
+  // Dano em area. ownerId/ownerTeam permitem excluir o dono (e aliados) mesmo que ele ja tenha saido.
+  areaDamage(src, x, y, radius, dmg, power, ownerId, ownerTeam) {
+    const exId = src ? src.id : ownerId;
+    const exTeam = src ? src.team : ownerTeam;
     for (const e of this.players.values()) {
-      if (e.id === exclude || !e.alive) continue;
+      if (!e.alive || !this.hostile(exId, exTeam, e)) continue;
       const dx = e.x - x;
       const dy = e.y - y;
       if (Math.hypot(dx, dy) > radius + R) continue;
@@ -439,11 +492,12 @@ class Game {
   // Aplica dano passando pelas formulas de shared/combat.js. Retorna o dano efetivo.
   dealDamage(src, target, base, source, canCrit = true) {
     if (!target.alive || target.invulnT > 0) return 0;
-    if (src && src.id === target.id) return 0;
+    if (src && !this.hostile(src.id, src.team, target)) return 0;
     const res = src
       ? Combat.computeHit(src, target, base, source, Math.random, canCrit)
       : { damage: base * Combat.incomingMult(target), crit: false };
     let dmg = res.damage;
+    if (src && src.bot) dmg *= src.bot.dmgMult; // dificuldade dos bots
     let absorbed = 0;
     if (target.shield > 0) {
       absorbed = Math.min(target.shield, dmg);
@@ -486,7 +540,10 @@ class Game {
     this.fx.push({ k: 'boom', x: target.x, y: target.y, r: 30, c: '#ffffff' });
     if (src && src.id !== target.id) {
       src.kills++;
-      if (src.kills >= C.MATCH.killLimit) this.finish('kills');
+      if (this.mode === 'pve') {
+        if (src.team) this.teamKills[src.team]++;
+        if (this.teamKills[src.team] >= this.teamKillLimit) this.finish('kills');
+      } else if (src.kills >= C.MATCH.killLimit) this.finish('kills');
     }
   }
 
@@ -497,7 +554,7 @@ class Game {
     for (const sp of C.MAP.spawns) {
       let nearest = Infinity;
       for (const e of this.players.values()) {
-        if (e.id === p.id || !e.alive) continue;
+        if (!e.alive || !this.hostile(p.id, p.team, e)) continue;
         nearest = Math.min(nearest, Math.hypot(e.x - sp.x, e.y - sp.y));
       }
       if (nearest > bestScore) {
@@ -532,6 +589,7 @@ class Game {
     const r1 = (v) => Math.round(v * 10) / 10;
     const snap = {
       t: Math.max(0, Math.ceil(this.timeLeft)),
+      ts: this.teamKills ? [this.teamKills.players, this.teamKills.bots] : undefined,
       p: [...this.players.values()].map((p) => ({
         id: p.id,
         x: r1(p.x),

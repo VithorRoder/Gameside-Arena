@@ -6,6 +6,15 @@ const Game = require('./game');
 
 const LOBBY = 'lobby';
 
+const clampInt = (v, lo, hi, def) => {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
+};
+const validDifficulty = (d) => (C.PVE.difficulties[d] ? d : C.PVE.defaultDifficulty);
+
+// Minimo de jogadores humanos para iniciar: PvP precisa de 2; contra bots basta 1.
+const minPlayers = (room) => (room.mode === 'pve' ? C.PVE.minPlayers : C.MIN_PLAYERS_TO_START);
+
 function cleanText(s, max, fallback) {
   const t = String(s == null ? '' : s)
     .replace(/[<>]/g, '')
@@ -30,6 +39,9 @@ class RoomManager {
       id: r.id,
       name: r.name,
       status: r.status, // 'waiting' = aberta | 'playing' = fechada
+      mode: r.mode, // 'pvp' | 'pve' (contra bots)
+      bots: r.bots,
+      difficulty: r.difficulty,
       count: r.players.size,
       max: r.maxPlayers,
       host: (r.players.get(r.hostId) || {}).name || '?',
@@ -43,6 +55,10 @@ class RoomManager {
       hostId: r.hostId,
       maxPlayers: r.maxPlayers,
       status: r.status,
+      mode: r.mode,
+      bots: r.bots,
+      difficulty: r.difficulty,
+      minPlayers: minPlayers(r),
       players: [...r.players.values()].map((p) => ({
         id: p.id,
         name: p.name,
@@ -91,12 +107,17 @@ class RoomManager {
 
     on('createRoom', (d) => {
       if (client.roomId) this.leave(socket, client);
-      const max = Math.max(C.MIN_PLAYERS_TO_START, Math.min(C.MAX_PLAYERS, parseInt(d.maxPlayers, 10) || C.MAX_PLAYERS));
+      const mode = d.mode === 'pve' ? 'pve' : 'pvp';
+      const min = mode === 'pve' ? C.PVE.minPlayers : C.MIN_PLAYERS_TO_START;
+      const max = Math.max(min, Math.min(C.MAX_PLAYERS, parseInt(d.maxPlayers, 10) || C.MAX_PLAYERS));
       const room = {
         id: String(this.nextRoom++),
-        name: cleanText(d.name, 24, 'Sala de ' + client.name),
+        name: cleanText(d.name, 24, (mode === 'pve' ? 'Bots de ' : 'Sala de ') + client.name),
         hostId: socket.id,
         maxPlayers: max,
+        mode,
+        bots: mode === 'pve' ? clampInt(d.bots, 1, C.PVE.maxBots, C.PVE.defaultBots) : 0,
+        difficulty: mode === 'pve' ? validDifficulty(d.difficulty) : null,
         status: 'waiting',
         players: new Map(),
         game: null,
@@ -148,6 +169,19 @@ class RoomManager {
       return { ok: true };
     });
 
+    // Contra bots: o dono ajusta quantidade de bots e dificuldade.
+    on('roomSettings', (d) => {
+      const { room, error } = this.editable(client);
+      if (error) return { ok: false, error };
+      if (room.mode !== 'pve') return { ok: false, error: 'So salas contra bots tem ajustes' };
+      if (room.hostId !== socket.id) return { ok: false, error: 'Apenas o dono da sala pode mudar' };
+      if (d.bots != null) room.bots = clampInt(d.bots, 1, C.PVE.maxBots, room.bots);
+      if (d.difficulty != null) room.difficulty = validDifficulty(d.difficulty);
+      this.pushRoom(room);
+      this.pushLobby();
+      return { ok: true };
+    });
+
     on('setReady', (d) => {
       const { room, rp, error } = this.editable(client);
       if (error) return { ok: false, error };
@@ -164,7 +198,7 @@ class RoomManager {
       if (!room) return { ok: false, error: 'Voce nao esta em uma sala' };
       if (room.hostId !== socket.id) return { ok: false, error: 'Apenas o dono da sala pode iniciar' };
       if (room.status !== 'waiting') return { ok: false, error: 'Partida ja em andamento' };
-      if (room.players.size < C.MIN_PLAYERS_TO_START) return { ok: false, error: 'Minimo de ' + C.MIN_PLAYERS_TO_START + ' jogadores' };
+      if (room.players.size < minPlayers(room)) return { ok: false, error: 'Minimo de ' + minPlayers(room) + ' jogadores' };
       for (const p of room.players.values()) {
         if (!p.ready) return { ok: false, error: p.name + ' nao esta pronto' };
       }

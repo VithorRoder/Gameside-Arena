@@ -15,6 +15,7 @@ const KINDS = {
       game.projectiles.push({
         id: game.nextId++,
         owner: p.id,
+        team: p.team,
         power: pw,
         x: p.x + cos * (R + 2),
         y: p.y + sin * (R + 2),
@@ -93,6 +94,7 @@ const KINDS = {
       id: game.nextId++,
       type: 'meteor',
       owner: p.id,
+      team: p.team,
       power: pw,
       x: geo.clamp(p.x + Math.cos(aim.angle) * dist, 0, C.MAP.width),
       y: geo.clamp(p.y + Math.sin(aim.angle) * dist, 0, C.MAP.height),
@@ -132,6 +134,7 @@ const KINDS = {
       id: game.nextId++,
       type: 'mine',
       owner: p.id,
+      team: p.team,
       power: pw,
       x: p.x,
       y: p.y,

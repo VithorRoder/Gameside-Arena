@@ -72,6 +72,41 @@
     if (res.ok) enterRoom(res.room);
   };
 
+  // ---------- contra bots (PvE) ----------
+
+  const PVE = CFG.PVE;
+  const DIFFS = Object.keys(PVE.difficulties);
+  const numOptions = (from, to, sel) => {
+    let h = '';
+    for (let i = from; i <= to; i++) h += `<option value="${i}"${i === sel ? ' selected' : ''}>${i}</option>`;
+    return h;
+  };
+  const diffOptions = (sel) => DIFFS.map((d) => `<option value="${d}"${d === sel ? ' selected' : ''}>${PVE.difficulties[d].name}</option>`).join('');
+  $('pve-max').innerHTML = numOptions(PVE.minPlayers, CFG.MAX_PLAYERS, CFG.MAX_PLAYERS);
+  $('pve-bots').innerHTML = numOptions(1, PVE.maxBots, PVE.defaultBots);
+  $('pve-diff').innerHTML = diffOptions(PVE.defaultDifficulty);
+  $('room-bots').innerHTML = numOptions(1, PVE.maxBots, PVE.defaultBots);
+  $('room-diff').innerHTML = diffOptions(PVE.defaultDifficulty);
+
+  $('pve-create').onclick = async () => {
+    await saveName();
+    const res = await emit('createRoom', {
+      mode: 'pve',
+      name: $('pve-name').value,
+      maxPlayers: $('pve-max').value,
+      bots: $('pve-bots').value,
+      difficulty: $('pve-diff').value,
+    });
+    if (res.ok) enterRoom(res.room);
+  };
+
+  $('room-bots').onchange = () => emit('roomSettings', { bots: $('room-bots').value });
+  $('room-diff').onchange = () => emit('roomSettings', { difficulty: $('room-diff').value });
+
+  function teamKillLimit(humans, bots) {
+    return PVE.teamKillBase + PVE.teamKillPerMember * (Math.max(humans, bots) - 1);
+  }
+
   function renderRoomList() {
     const open = S.rooms.filter((r) => r.status === 'waiting');
     const closed = S.rooms.filter((r) => r.status !== 'waiting');
@@ -79,7 +114,10 @@
       <li>
         <div>
           <b>${esc(r.name)}</b> <span class="badge ${canJoin ? 'open' : 'closed'}">${canJoin ? 'ABERTA' : 'EM JOGO'}</span>
-          <div class="meta">Dono: ${esc(r.host)} &middot; ${r.count}/${r.max} jogadores</div>
+          ${r.mode === 'pve' ? '<span class="badge pve">CONTRA BOTS</span>' : ''}
+          <div class="meta">Dono: ${esc(r.host)} &middot; ${r.count}/${r.max} jogadores${
+            r.mode === 'pve' ? ` &middot; ${r.bots} bots (${esc((PVE.difficulties[r.difficulty] || {}).name || '')})` : ''
+          }</div>
         </div>
         ${canJoin ? `<button data-join="${r.id}" ${r.count >= r.max ? 'disabled' : ''}>${r.count >= r.max ? 'Cheia' : 'Entrar'}</button>` : ''}
       </li>`;
@@ -119,7 +157,8 @@
     const mine = me() || {};
     const isHost = room.hostId === S.myId;
 
-    $('room-title').textContent = room.name;
+    const pve = room.mode === 'pve';
+    $('room-title').textContent = room.name + (pve ? ' - contra bots' : '');
     $('room-count').textContent = `(${room.players.length}/${room.maxPlayers})`;
 
     // lista de jogadores
@@ -152,6 +191,21 @@
       ul.appendChild(li);
     }
 
+    // contra bots: ajustes (so o dono muda) e os bots que vao entrar
+    $('pve-settings').classList.toggle('hidden', !pve);
+    if (pve) {
+      $('room-bots').value = String(room.bots);
+      $('room-diff').value = room.difficulty;
+      $('room-bots').disabled = $('room-diff').disabled = !isHost;
+      $('pve-info').textContent =
+        `${room.players.length} jogador(es) x ${room.bots} bot(s). Vence a primeira equipe a ${teamKillLimit(room.players.length, room.bots)} abates.` +
+        (isHost ? '' : ' So o dono muda os bots.');
+      const bots = document.createElement('li');
+      bots.className = 'bots';
+      bots.textContent = `${room.bots} bot(s) - ${(PVE.difficulties[room.difficulty] || {}).name || ''} (personagem e build aleatorios)`;
+      ul.appendChild(bots);
+    }
+
     // botoes
     const canReady = mine.charId && mine.light && mine.heavy;
     const btnReady = $('btn-ready');
@@ -160,14 +214,15 @@
     btnReady.disabled = !canReady;
 
     const allReady = room.players.every((p) => p.ready);
-    const enough = room.players.length >= CFG.MIN_PLAYERS_TO_START;
+    const minP = room.minPlayers || CFG.MIN_PLAYERS_TO_START;
+    const enough = room.players.length >= minP;
     const btnStart = $('btn-start');
     btnStart.style.display = isHost ? '' : 'none';
     btnStart.disabled = !(allReady && enough);
 
     let hint = '';
     if (!canReady) hint = 'Escolha personagem, poder leve e poder forte para ficar pronto.';
-    else if (!enough) hint = `Precisa de pelo menos ${CFG.MIN_PLAYERS_TO_START} jogadores.`;
+    else if (!enough) hint = `Precisa de pelo menos ${minP} jogadores.`;
     else if (!allReady) hint = 'Aguardando todos ficarem prontos.';
     else hint = isHost ? 'Todos prontos! Inicie a partida.' : 'Aguardando o dono iniciar.';
     $('room-hint').textContent = hint;

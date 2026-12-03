@@ -31,6 +31,17 @@
       </div>
     </div>
 
+    <div class="panel create pve">
+      <h2>Contra bots <small>(sozinho ou com ate 6 jogadores, todos juntos contra a IA)</small></h2>
+      <div class="row">
+        <input id="pve-name" maxlength="24" placeholder="Nome da sala">
+        <label>Jogadores <select id="pve-max"></select></label>
+        <label>Bots <select id="pve-bots"></select></label>
+        <label>Dificuldade <select id="pve-diff"></select></label>
+        <button id="pve-create" class="primary">Jogar contra bots</button>
+      </div>
+    </div>
+
     <div class="cols">
       <div class="panel">
         <h2>Salas abertas <small>(aguardando jogadores)</small></h2>
@@ -56,6 +67,14 @@
       <div class="panel players">
         <h2>Jogadores <small id="room-count"></small></h2>
         <ul id="room-players"></ul>
+        <div id="pve-settings" class="pve-settings hidden">
+          <h3>Contra bots</h3>
+          <div class="row">
+            <label>Bots <select id="room-bots"></select></label>
+            <label>Dificuldade <select id="room-diff"></select></label>
+          </div>
+          <p id="pve-info" class="hint"></p>
+        </div>
         <div class="actions">
           <button id="btn-ready" class="primary">Estou pronto</button>
           <button id="btn-start" class="start">Iniciar partida</button>

@@ -33,6 +33,18 @@ Os poderes miram no cursor do mouse.
 4. **Partida**: vence quem fizer 10 abates primeiro, ou quem tiver mais abates em 3 minutos.
    Renascimento em 3s com 1,5s de invulnerabilidade. No fim, todos voltam para a sala.
 
+### Modo contra bots (PvE)
+
+No lobby, o painel **Contra bots** cria uma sala onde os jogadores (1 a 6) jogam juntos contra
+uma equipe de bots. Da para jogar sozinho: o minimo e 1 jogador. A sala aparece na lista como
+qualquer outra (marcada como CONTRA BOTS) e os amigos podem entrar enquanto ela estiver aberta.
+
+- O dono escolhe a quantidade de bots (1 a 6) e a dificuldade (Facil, Normal, Dificil) na sala.
+- Os bots recebem personagem e build aleatorios e seguem as mesmas regras dos jogadores.
+- Sem fogo amigo: aliados nao se ferem. Vence a primeira equipe a chegar no limite de abates
+  (10 + 5 por membro extra da maior equipe) ou quem tiver mais abates em 3 minutos.
+- Ajustes da IA e do placar ficam em `shared/config.js` (`PVE`); a IA esta em `server/bots.js`.
+
 ## Colocar online (jogar com amigos)
 
 O jogo tem duas partes:
@@ -120,7 +132,8 @@ os alertas (`<< FORTE DEMAIS` / `<< FRACO DEMAIS`), repita. Depois confirme joga
 ```
 server/index.js     HTTP + Socket.IO
 server/rooms.js     lobby, salas, personagem/build, pronto, iniciar
-server/game.js      simulacao da partida (30 ticks/s), dano, status, abates, respawn
+server/game.js      simulacao da partida (30 ticks/s), dano, status, abates, respawn, equipes
+server/bots.js      IA dos bots do modo contra bots
 server/powers.js    implementacao de cada tipo de poder
 server/geometry.js  colisao com paredes, raycast
 public/js/app.js    telas de lobby e sala
@@ -128,4 +141,5 @@ public/js/game.js   entrada e renderizacao da partida
 public/js/sprites.js  sprites em texto -> canvas
 tools/balance.js    relatorio + simulacao Monte Carlo
 tools/smoke-test.js teste de ponta a ponta com clientes falsos
+tools/pve-test.js   teste do modo contra bots
 ```

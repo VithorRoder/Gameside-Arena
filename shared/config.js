@@ -15,6 +15,22 @@
     RESPAWN_TIME: 3, // segundos
     SPAWN_INVULN: 1.5, // segundos de invulnerabilidade ao renascer
 
+    // Modo "Contra Bots" (PvE): jogadores (1 a 6) em equipe contra uma equipe de bots.
+    PVE: {
+      minPlayers: 1,
+      maxBots: 6,
+      defaultBots: 3,
+      // abates da equipe para vencer = base + porEquipe * (tamanho da maior equipe - 1)
+      teamKillBase: 10,
+      teamKillPerMember: 5,
+      difficulties: {
+        easy: { name: 'Facil', aimError: 0.35, think: 0.45, powerChance: 0.35, dmgMult: 0.7, lead: 0 },
+        normal: { name: 'Normal', aimError: 0.16, think: 0.25, powerChance: 0.7, dmgMult: 0.9, lead: 0.6 },
+        hard: { name: 'Dificil', aimError: 0.06, think: 0.12, powerChance: 1, dmgMult: 1.1, lead: 1 },
+      },
+      defaultDifficulty: 'normal',
+    },
+
     MATCH: {
       killLimit: 10, // primeiro a 10 abates vence
       timeLimit: 180, // ou quem tiver mais abates em 3 min
